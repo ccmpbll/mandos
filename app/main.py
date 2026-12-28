@@ -1,36 +1,36 @@
-"""mandos: runs a job pack's jobs on a schedule with a local model, and serves its pages, the Settings page and an API.
+"""mandos: runs the checks and the log watcher on a timer and serves the page, the settings and the API."""
+import threading
+import time
+import traceback
 
-  python main.py                 serve pages and the API, run the schedule
-  python main.py run <job>       run one job now
-"""
-import sys
-
-import config
+import checks
 import db
-import packs
-import runner
+import logs
 import settings
 
+EVERY_CHECKS, EVERY_LOGS = 120, 900
 
-def boot():
+
+def loop(job, every):
+    while True:
+        try:
+            job()
+        except Exception:  # noqa: BLE001  one bad round must not end the loop
+            traceback.print_exc()
+        time.sleep(every)
+
+
+def main():
     db.init()
-    packs.on_reload[:] = [settings.apply, runner.reschedule]
-    packs.load(force=True)
     settings.apply()
-
-
-def main(argv):
-    boot()
-    if len(argv) >= 3 and argv[1] == "run":
-        print(runner.run_job(argv[2]))
-        return
-    runner.schedule()
+    for job, every in ((checks.run, EVERY_CHECKS), (logs.run, EVERY_LOGS)):
+        threading.Thread(target=loop, args=(job, every), daemon=True).start()
     from waitress import serve
 
     import web
-    print(f"mandos ({config.MODE}) on :8080, jobs from {config.JOBS_DIR}", flush=True)
+    print("mandos on :8080", flush=True)
     serve(web.app, host="0.0.0.0", port=8080, threads=6)
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    main()

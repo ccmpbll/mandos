@@ -5,53 +5,55 @@
 ![Build Status](https://img.shields.io/github/actions/workflow/status/ccmpbll/mandos/docker.yml?label=build) ![Tests](https://img.shields.io/github/actions/workflow/status/ccmpbll/mandos/tests.yml?label=tests) ![Docker Image Size](https://img.shields.io/docker/image-size/ccmpbll/mandos/latest) ![Docker Pulls](https://img.shields.io/docker/pulls/ccmpbll/mandos.svg?cacheSeconds=3600) ![License](https://img.shields.io/badge/License-MIT-blue.svg)
 
 > **An experiment for my own homelab.** I built Mandos for my own setup and it may not be useful for anyone else. It is very
-> experimental: expect breaking changes to the job pack format, the API, settings and the database between any two releases,
+> experimental: expect breaking changes to the checks file, the API, settings and the database between any two releases,
 > with no migration path promised. You are welcome to read it or borrow from it, but please don't depend on it.
 
-Mandos runs monitoring jobs on a schedule with a **local** language model, keeps their results, and shows them on a few pages.
-It watches and reports; it doesn't change anything. When a job wants something fixed, it asks
-[ulmo](https://github.com/ccmpbll/ulmo) and a person approves it there.
+Mandos looks at your [Prometheus](https://prometheus.io) and [LogLook](https://github.com/ccmpbll/loglook) data every few minutes,
+shows what needs you on one page, and sends a Pushover message when a problem starts and when it clears. It watches and reports;
+it doesn't change anything.
 
-The image holds only the engine. The jobs themselves (code, prompts, queries, pages) live in a **job pack** in the data volume,
-changed on the Jobs page or through the API, and an edit applies at the next run with no rebuild. My own pack is private;
-`examples/starter` is a small one to show the shape.
+- **Checks** are Prometheus queries in one file, `checks.yaml`. Every series a query returns is a problem once it has lasted long
+  enough. Mute the ones you don't care about.
+- **Logs** need no setup: Mandos learns how many errors each source normally writes (this takes a week) and shows the ones far
+  above that. Logs never send a message.
+- **A local model** (optional) puts an unusual log line into a plain sentence. It never decides what is a problem.
 
 ## Run it
 
 ```bash
-docker run -d --name mandos -p 8080:8080 -v /path/to/appdata/mandos:/data -e TZ=America/New_York -e MANDOS_STARTER=1 ccmpbll/mandos:latest
+docker run -d --name mandos -p 8080:8080 -v /path/to/appdata/mandos:/data -e TZ=America/New_York ccmpbll/mandos:latest
 ```
 
-Open the page and create the first account, then fill in Settings: the model server (any OpenAI-compatible `/v1`, such as
-llama-swap or Ollama), Pushover, and the services your jobs read. `MANDOS_STARTER=1` copies the starter pack into an empty
-`/data/jobs`. An environment variable wins over the Settings page (see `env.example`).
+Open the page, create the account, and fill in Settings: Prometheus, LogLook, Pushover and, if you want it, a model server (any
+OpenAI-compatible `/v1`, such as llama-swap or Ollama). An environment variable wins over the Settings page (see `env.example`).
 
-Mandos expects one reverse proxy in front (`MANDOS_PROXY_HOPS=1`, the default) and takes the client's address from its
-`X-Forwarded-For`, so the login's wrong-password limit is per client. Exposed directly with no proxy, set `MANDOS_PROXY_HOPS=0`.
+Mandos expects one reverse proxy in front and takes the client's address from its `X-Forwarded-For`, so the login's wrong-password
+limit is per client. Exposed directly with no proxy, set `MANDOS_PROXY_HOPS=0`.
 
-## Job packs
+## Checks
 
-A pack is a folder with a `pack.py` that lists its jobs (a `run(log)` function, default schedules, and the steps, prompts and
-queries the Jobs page shows), plus optional tables, extra settings and pages. Pack code imports Mandos' modules (`config`, `db`,
-`llm`, `sources`, `notify`, `promptstore`, `web`). Start from `examples/starter`; the top of `app/packs.py` describes every field.
+```yaml
+checks:
+  - name: "{path} on {host} is almost full"
+    query: max by (host, path) (disk_used_percent) > 90
+    detail: "{value:.0f}% used"
+    for: 30m
+    severity: warning
+```
 
-If an edited file doesn't import, Mandos keeps running the last pack that loaded and shows the error on the Jobs page.
+Edit `/data/checks.yaml` on the Settings page, on disk or through the API; a change counts from the next round. A file with a
+mistake is refused, or, when it was edited on disk, ignored in favour of the last good one. `examples/checks.yaml` explains every field.
 
 ## API
 
-Make a token on Settings → Account (it is shown once), then send `Authorization: Bearer <token>`.
+Make a token on Settings → Account, then send `Authorization: Bearer <token>`.
 
 | Call | What |
 |---|---|
-| `GET /api/v1/status` | mode, pack state, jobs and schedules |
-| `GET`, `PUT`, `DELETE /api/v1/files/<path>` | read or write a pack file; a Python file must import and JSON must parse, or it is refused |
-| `GET /api/v1/files` | the pack's files with their sha256 |
+| `GET /api/v1/status` | what the page shows |
+| `POST /api/v1/run` | run the checks now |
+| `GET`, `PUT /api/v1/checks` | read or replace `checks.yaml` |
 | `GET`, `PATCH /api/v1/settings` | settings (secrets only as set or not); `null` clears one |
-| `POST /api/v1/jobs/<name>/run` | start a run |
-| `GET /api/v1/runs`, `/runs/<id>`, `/tables`, `/tables/<name>` | run history and logs, the pack's tables (read only) |
-
-`tools/push.py` sends a pack folder (only changed files):
-`python3 tools/push.py my-pack --url https://mandos.example --token-file ~/mandos-token`
 
 ## Development
 

@@ -1,0 +1,27 @@
+# What Mandos looks for. Copied to /data/checks.yaml on first start; edit it there, on the Settings page, or through the API.
+#
+# checks: every series a query returns is a problem once it has lasted `for`.
+#   name, detail   text; {label} is a label of the series, {value} its value, {value:.0f} rounds it, {value:time} writes seconds as "3 days"
+#   for            5m, 2h, 1d (left out: at once)
+#   severity       warning (default) or critical
+#   group          the overview line that gets a mark while the problem is there
+#   say_cleared    false for things that just happen (a restart), so no "Cleared" message follows
+#   id             set it if you may rename the check later; a new id is a new problem
+# Aggregate away labels that change, or the same problem looks new: max by (host) (...).
+checks:
+  - name: "{job} stopped reporting"
+    query: max by (job, instance) (up) == 0
+    detail: "{instance}"
+    for: 15m
+    group: Scrape targets
+
+# overview: the "What was checked" list. One query, or several named ones.
+overview:
+  - name: Scrape targets
+    queries: {up: count(up == 1), all: count(up)}
+    text: "{up} of {all} up"
+
+# logs: sources to leave out, and the fewest errors an hour that can count as unusual.
+logs:
+  skip: [loglook, mandos]
+  min_errors: 20

@@ -1,4 +1,4 @@
-"""SQLite store. mandos' own tables are below; a job pack adds its tables with pack.SCHEMA."""
+"""SQLite store."""
 import json
 import os
 import sqlite3
@@ -8,15 +8,19 @@ from datetime import datetime, timezone
 import config
 
 SCHEMA = """
--- Owner-approved prompt additions (the suggestions page). The prompt a job uses = prompts/<target>.txt + these blocks in id order.
-CREATE TABLE IF NOT EXISTS prompt_additions (id INTEGER PRIMARY KEY, target TEXT, block TEXT, suggestion_id INTEGER, createdAt TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT, set_at TEXT);
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, pw_hash TEXT, createdAt TEXT);
 CREATE TABLE IF NOT EXISTS api_tokens (id INTEGER PRIMARY KEY, name TEXT, token_hash TEXT UNIQUE, last_used TEXT, createdAt TEXT);
-CREATE TABLE IF NOT EXISTS job_runs (id INTEGER PRIMARY KEY, job TEXT, started TEXT, finished TEXT, status TEXT, detail TEXT, log TEXT, createdAt TEXT);
+-- One row per check result that is true now. opened: when it had lasted long enough to count (NULL: still waiting).
+-- told: 0 not sent yet, 1 sent, 2 left out on purpose (muted, or alerts off). cleared: gone, waiting for its 'cleared' message.
+CREATE TABLE IF NOT EXISTS problems (key TEXT PRIMARY KEY, check_id TEXT, grp TEXT, title TEXT, detail TEXT, severity TEXT,
+  first_seen REAL, last_seen REAL, opened REAL, cleared REAL, told INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mutes (key TEXT PRIMARY KEY, title TEXT, at REAL);
+-- Errors per log source and clock hour: what 'normal' is worked out from. unusual: that hour was flagged.
+CREATE TABLE IF NOT EXISTS log_hours (source TEXT, hour INTEGER, n INTEGER, unusual INTEGER DEFAULT 0, PRIMARY KEY (source, hour));
+-- Log sources that are louder than normal right now.
+CREATE TABLE IF NOT EXISTS log_now (source TEXT PRIMARY KEY, n INTEGER, normal INTEGER, since REAL, example TEXT, sentence TEXT);
 """
-
-TABLES = ["prompt_additions", "settings", "users", "api_tokens", "job_runs"]
 
 _lock = threading.Lock()
 _path = None
@@ -84,3 +88,8 @@ def rows(table, where="", args=(), order="id DESC", limit=None):
 def get(table, id_):
     r = rows(table, "id=?", (id_,), limit=1)
     return r[0] if r else None
+
+
+def run(sql, args=()):
+    with _lock, conn() as c:
+        return c.execute(sql, args).rowcount
