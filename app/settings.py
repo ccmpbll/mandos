@@ -13,6 +13,7 @@ FIELDS = [
     ("BASE_URL", "MANDOS_BASE_URL", False, ""), ("KUMA_PUSH_URL", "KUMA_PUSH_URL", True, ""),
     ("LLM_URL", "LLM_URL", False, ""), ("LLM_MODEL", "LLM_MODEL", False, ""), ("LLM_KEY", "LLM_KEY", True, ""),
 ]
+on_save = []                 # called after a save; main.py starts a new round with it
 KNOWN = {k: (a, secret, default) for a, k, secret, default in FIELDS}
 
 
@@ -63,6 +64,8 @@ def save(values, clear=()):
     for k in clear:
         db.run("DELETE FROM settings WHERE key=?", (k,))
     apply()
+    for f in on_save:
+        f()
     return []
 
 

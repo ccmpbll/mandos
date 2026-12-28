@@ -1,6 +1,5 @@
 """mandos: runs the checks and the log watcher on a timer and serves the page, the settings and the API."""
 import threading
-import time
 import traceback
 
 import checks
@@ -11,20 +10,24 @@ import settings
 EVERY_CHECKS, EVERY_LOGS = 120, 900
 
 
-def loop(job, every):
+def loop(job, every, wake):
+    """Every so many seconds, and at once when wake is set."""
     while True:
+        wake.clear()
         try:
             job()
         except Exception:  # noqa: BLE001  one bad round must not end the loop
             traceback.print_exc()
-        time.sleep(every)
+        wake.wait(every)
 
 
 def main():
     db.init()
     settings.apply()
     for job, every in ((checks.run, EVERY_CHECKS), (logs.run, EVERY_LOGS)):
-        threading.Thread(target=loop, args=(job, every), daemon=True).start()
+        wake = threading.Event()
+        settings.on_save.append(wake.set)
+        threading.Thread(target=loop, args=(job, every, wake), daemon=True).start()
     from waitress import serve
 
     import web
