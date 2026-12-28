@@ -1,171 +1,130 @@
-"""The web frame (top bar, user menu), Runs, Jobs and the pack editor. The pack's own pages are served from pack.ROUTES, looked up
-per request so an edit applies at once. ulmo's stylesheet (static/style.css). Every dynamic string is escaped."""
+"""The one page (what needs you, unusual logs, what was checked) and the frame around it. Every dynamic string is escaped."""
 import html
-import json
+import time
+from datetime import datetime
 
 from flask import Flask, Response, redirect, request
 
-import codeedit
+import checks
 import config
 import db
-import jobs_page
-import packs
+import logs
 from version import VERSION
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 import auth  # noqa: E402
 auth.install(app)
-RUNS = "/runs"
 
 
 def esc(s):
     return html.escape("" if s is None else str(s), quote=True)
 
 
-def arr(s):
-    """A JSON list stored as text, or []."""
-    try:
-        v = json.loads(s or "[]")
-        return v if isinstance(v, list) else []
-    except (ValueError, TypeError):
-        return []
-
-
-def user_menu(active):
+def page(title, body, active="", js="", refresh=False):
     u = None if config.DISABLE_AUTH else auth.current()
-    ver = '<div class="ver">Mandos ' + esc(VERSION) + " · pack " + esc(codeedit.fingerprint()) + " · " + esc(config.MODE) + "</div>"
-    settings_link = '<a href="/settings/model"' + (' aria-current="page"' if active == "settings" else "") + ">Settings</a>"
-    if u:
-        name = u["username"]
-        btn = ('<span class="avatar">' + esc(name[:1].upper()) + '</span><span class="uname">' + esc(name) + "</span>")
-        items = settings_link + '<div class="sep"></div><form method="post" action="/logout"><button type="submit">Log out</button></form>'
-    else:
-        btn, items = '<span class="avatar">⚙</span><span class="uname">Menu</span>', settings_link
-    return ('<div class="usermenu"><button type="button" class="usermenu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu">' + btn
-            + '<span class="caret" aria-hidden="true">▾</span></button><div class="menu" id="user-menu">' + items + '<div class="sep"></div>' + ver + "</div></div>")
+    name = u["username"] if u else "Menu"
+    menu = ('<div class="usermenu"><button type="button" class="usermenu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu"><span class="avatar">'
+            + esc(name[:1].upper()) + '</span><span class="uname">' + esc(name) + '</span><span class="caret" aria-hidden="true">▾</span></button><div class="menu" id="user-menu">'
+            + '<a href="/settings"' + (' aria-current="page"' if active == "settings" else "") + ">Settings</a>"
+            + ('<div class="sep"></div><form method="post" action="/logout"><button type="submit">Log out</button></form>' if u else "")
+            + '<div class="sep"></div><div class="ver">Mandos ' + esc(VERSION) + "</div></div></div>")
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">'
+            + ('<meta http-equiv="refresh" content="60">' if refresh else "") + "<title>" + esc(title)
+            + '</title><link rel="icon" href="/static/favicon-6.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/style.css?v=' + esc(VERSION) + '"></head><body>'
+            '<header class="topbar"><a class="brand" href="/"><img class="mark" src="/static/logo.png?v=4" alt="">Mandos</a><span class="spacer"></span>' + menu + "</header>"
+            '<main class="container">' + body + '</main><script src="/static/menu.js"></script>' + ("<script>" + js + "</script>" if js else "") + "</body></html>")
 
 
-def nav_items():
-    """The pack's tabs (label, path, key, count) then Runs and Jobs."""
-    out = []
-    for item in packs.get("NAV", []) or []:
-        label, path, key, fn = (list(item) + [None, None, None])[:4]
-        try:
-            n = fn() if fn else 0
-        except Exception:  # noqa: BLE001
-            n = 0
-        out.append((label, path, key, n))
-    return out + [("Runs", RUNS, "runs", 0), ("Jobs", "/jobs", "jobs", 0)]
+# ================================================================ the page
+def since(t, now):
+    """'14:05' today, 'Dec 19' before that."""
+    a, b = datetime.fromtimestamp(t, config.TZ), datetime.fromtimestamp(now, config.TZ)
+    return a.strftime("%H:%M") if a.date() == b.date() else a.strftime("%b ") + str(a.day)
 
 
-def home():
-    return packs.get("HOME", "/jobs") or "/jobs"
+def button(action, key, title, label):
+    return ('<form method="post" action="/' + action + '"><input type="hidden" name="key" value="' + esc(key) + '"><input type="hidden" name="title" value="' + esc(title)
+            + '"><button class="quiet" type="submit">' + label + "</button></form>")
 
 
-def page(title, active, body, js=""):
-    items = nav_items()
-    total = sum(i[3] for i in items)
+def dashboard(now=None):
+    now = now or time.time()
+    st, quiet = checks.state, checks.muted()
+    found = db.rows("problems", "opened IS NOT NULL AND cleared IS NULL", order="severity, first_seen")      # critical sorts before warning
+    open_ = [p for p in found if p["key"] not in quiet]
+    loud = [r for r in db.rows("log_now", order="n DESC") if "log:" + r["source"] not in quiet]
 
-    def link(label, href, key, n):
-        return ('<a href="' + esc(href) + '"' + (' class="active" aria-current="page"' if active == key else "") + (" data-attn" if n else "") + ">" + esc(label)
-                + (' <span class="navcount">' + str(n) + "</span>" if n else "") + "</a>")
-    nav = ('<header class="topbar"><a class="brand" href="' + esc(home()) + '"><img class="mark" src="/static/logo.png?v=4" alt="">Mandos</a>'
-           '<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Show the menu"><label for="nav-toggle" class="menu-btn">Menu'
-           + (' <span class="navcount">' + str(total) + "</span>" if total else "") + "</label><nav>" + "".join(link(*i) for i in items)
-           + '</nav><span class="spacer"></span>' + user_menu(active) + "</header>")
-    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            '<meta name="robots" content="noindex"><title>' + esc(title) + '</title><link rel="icon" href="/static/favicon-6.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/style.css"></head><body>'
-            + nav + '<main class="container">' + body + '</main><script src="/static/menu.js"></script>' + ("<script>" + js + "</script>" if js else "") + "</body></html>")
+    n = len(open_)
+    out = ["<h1>" + ("Nothing needs you" if st["at"] else "Waiting for the first check") + "</h1>" if not n else f"<h1>{n} thing{'s' if n > 1 else ''} need{'' if n > 1 else 's'} you</h1>"]
+    if st["at"]:
+        ago = checks.span(now - st["at"])
+        out.append('<p class="dim">Checked ' + ("just now" if ago.startswith("under") else ago + " ago") + "</p>")
+    notes = []
+    if st["file_error"]:
+        notes.append("checks.yaml has a mistake, so the last good version is in use: " + st["file_error"])
+    notes += [f"Couldn't check “{name}”: {err}" for name, err in st["broken"]]
+    if st["push_error"]:
+        notes.append("Pushover didn't take the last message: " + st["push_error"])
+    out += ['<p class="error note">' + esc(x) + "</p>" for x in notes]
+    for p in open_:
+        crit = p["severity"] == "critical"
+        out.append('<div class="card row"><div><span class="badge ' + ("crit" if crit else "warn") + '">' + ("Critical" if crit else "Warning") + "</span> <strong>" + esc(p["title"]) + "</strong>"
+                   + '<p class="dim small">' + esc((p["detail"] + ". " if p["detail"] else "") + f"Since {since(p['first_seen'], now)}, {checks.span(now - p['first_seen'])}.") + "</p></div>"
+                   + button("mute", p["key"], p["title"], "Mute") + "</div>")
 
+    out.append("<h2>Unusual in the logs</h2>")
+    if logs.state["error"]:
+        out.append('<p class="error note">' + esc("LogLook: " + logs.state["error"]) + "</p>")
+    for r in loud:
+        name = r["source"].removeprefix("docker:")
+        out.append('<div class="card"><div class="row"><div><strong>' + esc(name) + '</strong> <span class="dim small">' + f"{r['n']:,} errors in the last hour, normally about {r['normal']:,}. Since {since(r['since'], now)}.</span>"
+                   + ("<p>" + esc(r["sentence"]) + "</p>" if r["sentence"] else "") + "</div>" + button("mute", "log:" + r["source"], name + " logs", "Mute") + "</div>"
+                   + ("<pre>" + esc(r["example"]) + "</pre>" if r["example"] else "")
+                   + ('<p class="dim small">Sentence written by the local model from this line.</p>' if r["sentence"] else "") + "</div>")
+    if not loud:
+        d = logs.learned_days(now)
+        out.append('<div class="card dim">' + (f"Learning what normal looks like: day {d + 1} of 7." if d < 7 else "Nothing louder than normal.") + "</div>")
 
-def html_page(title, active, body, js="", status=200):
-    return Response(page(title, active, body, js), status=status, mimetype="text/html")
+    if st["overview"]:
+        out.append('<h2>What was checked</h2><div class="card"><table class="facts">')
+        for name, text in st["overview"]:
+            mine = [p for p in found if p["grp"] == name]
+            live = [p for p in mine if p["key"] not in quiet]
+            mark = ('<span class="badge ' + ("crit" if any(p["severity"] == "critical" for p in live) else "warn") + f'">{len(live)} to look at</span>' if live
+                    else f'<span class="dim small">{len(mine)} muted</span>' if mine else "")
+            out.append("<tr><td>" + esc(name) + " " + mark + "</td><td>" + esc(text) + "</td></tr>")
+        out.append("</table></div>")
+
+    mutes = db.rows("mutes", order="at DESC")
+    if mutes:
+        still = {p["key"]: p for p in found}
+        noisy = {"log:" + r["source"] for r in db.rows("log_now", order="source")}
+        out.append('<h2>Muted</h2><div class="card"><table class="facts">')
+        for m in mutes:
+            p = still.get(m["key"])
+            text = "since " + since(p["first_seen"], now) if p else "still loud" if m["key"] in noisy else "not happening now"
+            out.append("<tr><td>" + esc(m["title"]) + '<p class="dim small">' + esc(text[0].upper() + text[1:]) + "</p></td><td>" + button("unmute", m["key"], m["title"], "Unmute") + "</td></tr>")
+        out.append("</table></div>")
+    return page(f"({n}) Mandos" if n else "Mandos", "".join(out), refresh=True)
 
 
 @app.get("/")
 def root():
-    return redirect(home())
+    return dashboard()
 
 
-# ================================================================ run history
-@app.get(RUNS)
-def runs():
-    rows = db.rows("job_runs", limit=60)
-    titles = {n: j.get("title", n) for n, j in packs.jobs().items()}
-    out = "".join(
-        '<div class="playbook-row"><div class="playbook-row-header"><a class="playbook-name" href="/jobs/' + esc(r["job"]) + '">' + esc(titles.get(r["job"], r["job"]))
-        + '</a><span class="badge ' + ("ok" if r["status"] == "success" else "crit" if r["status"] == "failed" else "warn") + '">' + esc(r["status"]) + "</span></div>"
-        + '<div class="playbook-facts"><span class="fact">' + esc(r["started"] or "") + "</span>" + ('<span class="fact">' + esc(_took(r)) + "</span>" if _took(r) else "") + "</div>"
-        + ('<p class="dim small" style="margin:4px 0 0">' + esc(r["detail"]) + "</p>" if r.get("detail") else "")
-        + ("<details style=\"margin:6px 0 0;font-size:.85rem\"><summary>Log</summary><pre>" + esc(r["log"]) + "</pre></details>" if r.get("log") else "") + "</div>"
-        for r in rows)
-    body = (jobs_page.CSS + '<div class="page-header"><div><h1>Runs</h1><p class="sub">The last 60 job runs (mode: ' + esc(config.MODE) + ").</p></div></div>"
-            + ('<div class="card flush">' + out + "</div>" if out else '<p class="dim">No runs yet.</p>'))
-    return html_page("Runs - Mandos", "runs", body)
+@app.post("/mute")
+def mute():
+    key = request.form.get("key", "")
+    if db.rows("problems", "key=?", (key,), order="key") or (key.startswith("log:") and db.rows("log_now", "source=?", (key[4:],), order="source")):
+        checks.mute(key, request.form.get("title", key)[:200])
+    return redirect("/", 303)
 
 
-def _took(r):
-    try:
-        from datetime import datetime
-        s = int((datetime.fromisoformat(r["finished"]) - datetime.fromisoformat(r["started"])).total_seconds())
-    except (TypeError, ValueError):
-        return ""
-    return "took " + (f"{s // 60}m {s % 60}s" if s >= 60 else f"{s}s")
-
-
-# ================================================================ jobs and the pack editor
-@app.get("/jobs")
-def jobs_list():
-    return html_page("Jobs - Mandos", "jobs", jobs_page.render_list())
-
-
-@app.get("/jobs/<name>")
-def jobs_detail(name):
-    if name not in packs.jobs():
-        return Response("no such job", status=404, mimetype="text/plain")
-    body, js = jobs_page.render_job(name, request.args.get("file"))
-    return html_page(packs.jobs()[name].get("title", name) + " - Mandos", "jobs", body, js)
-
-
-def _editable(rel):
-    return config.ALLOW_EDIT and codeedit.safe(rel)
-
-
-def _refuse():
-    return Response("editing is off or not allowed for this file", status=403, mimetype="text/plain")
-
-
-@app.get("/edit")
-def edit_page():
-    rel = request.args.get("file", "")
-    if not _editable(rel):
-        return _refuse()
-    return html_page("Edit " + rel + " - Mandos", "jobs", jobs_page.render_edit(codeedit.safe(rel), saved=request.args.get("saved") == "1"), jobs_page.EDIT_JS)
-
-
-@app.post("/edit")
-def edit_save():
-    rel = request.form.get("file", "")
-    if not _editable(rel):
-        return _refuse()
-    text = request.form.get("text", "")
-    err = codeedit.save(rel, text)
-    if err:
-        return html_page("Edit " + rel + " - Mandos", "jobs", jobs_page.render_edit(codeedit.safe(rel), text, err), jobs_page.EDIT_JS, 400)
-    packs.load()
-    return redirect("/edit?file=" + jobs_page.q(codeedit.safe(rel)) + "&saved=1", 303)
-
-
-@app.post("/edit/restore")
-def edit_restore():
-    rel = request.form.get("file", "")
-    if not _editable(rel):
-        return _refuse()
-    err = codeedit.restore(rel, request.form.get("version", ""))
-    if err:
-        return html_page("Edit " + rel + " - Mandos", "jobs", jobs_page.render_edit(codeedit.safe(rel), error=err), jobs_page.EDIT_JS, 400)
-    packs.load()
-    return redirect("/edit?file=" + jobs_page.q(codeedit.safe(rel)) + "&saved=1", 303)
+@app.post("/unmute")
+def unmute():
+    checks.unmute(request.form.get("key", ""))
+    return redirect("/", 303)
 
 
 @app.get("/favicon.ico")
@@ -181,20 +140,10 @@ def apple_touch_icon():
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "version": VERSION, "mode": config.MODE, "pack_error": bool(packs.error)}
+    return {"ok": True, "version": VERSION}
 
 
 import api  # noqa: E402
 import settings_page  # noqa: E402
 api.install(app)
-settings_page.install(app, page)
-
-
-# ================================================================ the pack's pages
-@app.route("/<path:p>", methods=["GET", "POST"])
-def pack_page(p):
-    f = (packs.get("ROUTES", {}) or {}).get((request.method, "/" + p))
-    if not f:
-        return Response("not found", status=404, mimetype="text/plain")
-    r = f()
-    return Response(r, mimetype="text/html") if isinstance(r, str) else r
+settings_page.install(app)

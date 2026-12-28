@@ -29,3 +29,11 @@ form.std input:focus{outline:none;border-color:var(--accent)}form.std{max-width:
 .usermenu .menu{display:block;position:static;background:none;border:0;box-shadow:none;padding:0}
 .usermenu .menu a,.usermenu .menu button{padding:12px 2px;border-radius:0;border-top:1px solid var(--border);font-size:1rem}
 .usermenu .menu .sep{display:none}.usermenu .menu .ver{padding:10px 2px 8px;border-top:1px solid var(--border)}}
+/* ---- the page and settings ---- */
+.small{font-size:.88rem}.row{display:flex;gap:4px 16px;align-items:flex-start;justify-content:space-between}.row>div{min-width:0}.row form{margin:0;flex:none}
+button.quiet{background:transparent;color:var(--text);border-color:var(--border);padding:6px 12px;font-size:.85rem}button.quiet:hover{background:rgba(255,255,255,.06);opacity:1}
+.note{padding:10px 14px;border-radius:8px;margin:12px 0;font-size:.9rem;overflow-wrap:anywhere}.facts tr:first-child td{border-top:0}.facts td:last-child{text-align:right;color:var(--muted)}.facts form{margin:0}.facts p{margin:0}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:16px 0 20px}.tabs a{padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}.tabs a:hover{color:var(--text);text-decoration:none}.tabs a.active{color:var(--text);border-bottom-color:var(--accent)}
+section.card h2{margin:0 0 12px}.container form.std{max-width:none}form.std select,form.std textarea{display:block;width:100%;margin-top:6px;padding:8px 10px;background:var(--field);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.95rem}
+form.std textarea{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}form.std input:disabled,form.std select:disabled{opacity:.6}form.std .clear{display:block;margin-top:4px}form.std .clear input{display:inline;width:auto;margin:0}
+@media(max-width:760px){.topbar>.usermenu{display:block;margin-left:auto}.topbar .usermenu-btn{display:flex}.topbar .usermenu .menu{display:none;position:absolute;background:#1d212a;border:1px solid var(--border);box-shadow:0 12px 30px rgba(0,0,0,.45);padding:6px}.topbar .usermenu.open .menu{display:block}.topbar .usermenu .menu a,.topbar .usermenu .menu button{border-top:0;padding:10px}}
